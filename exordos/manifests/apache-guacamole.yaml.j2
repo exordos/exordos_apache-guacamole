@@ -1,0 +1,249 @@
+name: apache-guacamole
+tags:
+- user
+description: 'Clientless remote desktop gateway: users open RDP, VNC and SSH sessions in a plain browser; admins manage users and connections.'
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: 0.6.8
+  dbaas:
+    from_version: 2.2.4
+  ecosystem_realm:
+    from_version: 0.6.8
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  pg18:
+    element: $dbaas
+    kind: resource
+    link: $dbaas.types.postgres.versions.$pg18
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    link: $core.vs.variables.$realm_ingress_ipv4
+    kind: resource
+resources:
+  $core.compute.nodes:
+    apache_guacamole_node:
+      name: apache-guacamole
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $apache-guacamole.imports.$var_default_cores:value
+      ram: $apache-guacamole.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.apache_guacamole }}"
+          label: root
+        - size: $core.vs.variables.$apache_guacamole_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    apache_guacamole_realm_ingress_ipv4:
+      name: apache_guacamole_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    apache_guacamole_realm_public_scheme:
+      name: apache_guacamole_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    apache_guacamole_realm_public_record:
+      name: apache_guacamole_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags:
+      - user
+    apache_guacamole_data_disk_size:
+      name: apache_guacamole_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    apache_guacamole_realm_ingress_ipv4:
+      name: apache_guacamole_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$apache_guacamole_realm_ingress_ipv4:uuid
+      value: $apache-guacamole.imports.$var_realm_ingress_ipv4:value
+    apache_guacamole_realm_public_scheme:
+      name: apache_guacamole_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$apache_guacamole_realm_public_scheme:uuid
+      value: https
+    apache_guacamole_realm_public_record:
+      name: apache_guacamole_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$apache_guacamole_realm_public_record:uuid
+      value: apache-guacamole
+    apache_guacamole_data_disk_size:
+      name: apache-guacamole data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$apache_guacamole_data_disk_size:uuid
+  $core.config.configs:
+    apache_guacamole_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/apache-guacamole/apache-guacamole.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$apache_guacamole_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_apache-guacamole-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain the gateway is reached on; the realm-published address reaches the application as EXORDOS_PUBLIC_URL.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Connect to guacd over TLS.
+          GUACD_SSL=false
+          # TCP port of guacd.
+          GUACD_PORT=4822
+          # Enable the IP-ban extension (blocks hosts after repeated failed logins).
+          BAN_ENABLED=true
+          # Tomcat instance directory owned by app: conf copy, webapps (ROOT.war), logs, temp, work.
+          CATALINA_BASE=/var/lib/app/tomcat
+          # Tomcat 9 installation directory (root-owned binaries).
+          CATALINA_HOME=/opt/tomcat
+          # Guacamole home: guacamole.properties (enable-environment-properties: true), extensions/, lib/.
+          GUACAMOLE_HOME=/opt/guacamole
+          # Host of the guacd daemon (guacamole-server) that proxies RDP/VNC/SSH sessions. The realm provides none and there is no default to write: the line stays out (an empty value would be a value, not unset). A deployer who runs guacd elsewhere adds GUACD_HOSTNAME=<host> to this file; until then the web app and administration work but no session can connect.
+          # The realm's load balancer is trusted: Tomcat's RemoteIpValve is enabled in the image, so X-Forwarded-For/Proto/Port are honored and the application sees real client addresses.
+          # JVM options; sizes the heap to the node memory.
+          JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75
+          # Switched off (the plan's dependencies): Optional authentication extensions (LDAP/AD, Duo, TOTP, RADIUS, CAS/OIDC/SAML SSO, HTTP header, JSON, QuickConnect, HashiCorp Vault) and session recording storage.
+          # LDAP_ENABLED: left unset - off without it.
+          # DUO_ENABLED: left unset - off without it.
+          # TOTP_ENABLED: left unset - off without it.
+          # RADIUS_ENABLED: left unset - off without it.
+          # CAS_ENABLED: left unset - off without it.
+          # OPENID_ENABLED: left unset - off without it.
+          # SAML_ENABLED: left unset - off without it.
+          # QUICKCONNECT_ENABLED: left unset - off without it.
+          POSTGRESQL_PORT='5432'
+          POSTGRESQL_DATABASE='{$dbaas.types.postgres.instances.$apache_guacamole_postgres.databases.$apache_guacamole_postgres_db:name}'
+          POSTGRESQL_HOSTNAME='{$dbaas.types.postgres.instances.$apache_guacamole_postgres:join(ipsv4)}'
+          POSTGRESQL_PASSWORD='{$core.secret.passwords.$apache_guacamole_postgres_password:value}'
+          POSTGRESQL_USERNAME='{$dbaas.types.postgres.instances.$apache_guacamole_postgres.users.$apache_guacamole_postgres_user:name}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$apache_guacamole_realm_public_scheme:value}://{$core.dns.domains.records.$apache_guacamole_dns:full_name}'
+          "
+  $core.em.services:
+    apache_guacamole_guacamole:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: apache-guacamole-guacamole
+      path: /usr/local/libexec/elementizer/apache-guacamole/run.sh . /opt/tomcat/bin/catalina.sh run
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$apache_guacamole_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $apache-guacamole.imports.$core_lb.backend_pools:
+    apache_guacamole_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $apache-guacamole.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$apache_guacamole_node:default_network:ipv4
+        port: 8080
+        weight: 1
+  $core.dns.domains.records:
+    apache_guacamole_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$apache_guacamole_realm_public_record:value
+        address: $core.vs.variables.$apache_guacamole_realm_ingress_ipv4:value
+  $apache-guacamole.imports.$core_lb.vhosts:
+    apache_guacamole_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $apache-guacamole.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$apache_guacamole_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$apache_guacamole_http.routes:
+    apache_guacamole_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$apache_guacamole_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$apache_guacamole_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    apache_guacamole_postgres_password:
+      name: apache_guacamole_postgres_password
+      description: apache-guacamole database password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+  $dbaas.types.postgres.instances:
+    apache_guacamole_postgres:
+      name: apache-guacamole-postgres
+      nodes_number: 1
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cpu: 1
+      ram: 1024
+      disk_size: 15
+      version: $apache-guacamole.imports.$pg18:uuid
+  $dbaas.types.postgres.instances.$apache_guacamole_postgres.users:
+    apache_guacamole_postgres_user:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: apache_guacamole_postgres_user
+      password: $core.secret.passwords.$apache_guacamole_postgres_password:value
+      instance: $dbaas.types.postgres.instances.$apache_guacamole_postgres:uuid
+  $dbaas.types.postgres.instances.$apache_guacamole_postgres.databases:
+    apache_guacamole_postgres_db:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: apache_guacamole_postgres_db
+      owner: $dbaas.types.postgres.instances.$apache_guacamole_postgres.users.$apache_guacamole_postgres_user:uuid
+      instance: $dbaas.types.postgres.instances.$apache_guacamole_postgres:uuid
+exports:
+  var_apache_guacamole_realm_ingress_ipv4:
+    link: $core.vs.variables.$apache_guacamole_realm_ingress_ipv4
+  var_apache_guacamole_realm_public_scheme:
+    link: $core.vs.variables.$apache_guacamole_realm_public_scheme
+  var_apache_guacamole_realm_public_record:
+    link: $core.vs.variables.$apache_guacamole_realm_public_record
+  elementizer_publication_pool_apache_guacamole_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$apache_guacamole_ui_pool

@@ -1,0 +1,225 @@
+{
+  "format": 1,
+  "element_name": "apache-guacamole",
+  "element_version": "1.6.0",
+  "plan": {
+    "element_description": "Clientless remote desktop gateway: users open RDP, VNC and SSH sessions in a plain browser; admins manage users and connections.",
+    "source_path": ".",
+    "variables": {
+      "domain": {
+        "secret": false,
+        "default": null,
+        "description": "External domain the gateway is reached on; the realm-published address reaches the application as EXORDOS_PUBLIC_URL."
+      },
+      "GUACD_SSL": {
+        "secret": false,
+        "default": false,
+        "description": "Connect to guacd over TLS."
+      },
+      "GUACD_PORT": {
+        "secret": false,
+        "default": 4822,
+        "description": "TCP port of guacd."
+      },
+      "BAN_ENABLED": {
+        "secret": false,
+        "default": true,
+        "description": "Enable the IP-ban extension (blocks hosts after repeated failed logins)."
+      },
+      "CATALINA_BASE": {
+        "secret": false,
+        "default": "/var/lib/app/tomcat",
+        "description": "Tomcat instance directory owned by app: conf copy, webapps (ROOT.war), logs, temp, work."
+      },
+      "CATALINA_HOME": {
+        "secret": false,
+        "default": "/opt/tomcat",
+        "description": "Tomcat 9 installation directory (root-owned binaries)."
+      },
+      "GUACAMOLE_HOME": {
+        "secret": false,
+        "default": "/opt/guacamole",
+        "description": "Guacamole home: guacamole.properties (enable-environment-properties: true), extensions/, lib/."
+      },
+      "GUACD_HOSTNAME": {
+        "secret": false,
+        "default": null,
+        "description": "Host of the guacd daemon (guacamole-server) that proxies RDP/VNC/SSH sessions. The realm provides none; unset means localhost and no session can connect."
+      },
+      "JAVA_TOOL_OPTIONS": {
+        "secret": false,
+        "default": "-XX:MaxRAMPercentage=75",
+        "description": "JVM options; sizes the heap to the node memory."
+      }
+    },
+    "dependencies": [
+      {
+        "env": {
+          "POSTGRESQL_PORT": "port",
+          "POSTGRESQL_DATABASE": "database",
+          "POSTGRESQL_HOSTNAME": "host",
+          "POSTGRESQL_PASSWORD": "password",
+          "POSTGRESQL_USERNAME": "user"
+        },
+        "need": "PostgreSQL database holding users, connections and permissions (JDBC authentication extension)",
+        "note": "guacamole-auth-jdbc-postgresql connects with the PostgreSQL JDBC driver (org.postgresql.Driver, 42.7.2). The schema is not created automatically; migrate_commands apply 001-create-schema.sql and 002-create-admin-user.sql (initial admin guacadmin with the shipped default password - change it immediately after first login).",
+        "class": "database",
+        "disable": [],
+        "element": "dbaas",
+        "fallback": "",
+        "provides": "postgres",
+        "required": true,
+        "satisfied_by": "catalog"
+      },
+      {
+        "env": {},
+        "need": "guacd protocol daemon (from the separate guacamole-server project) that proxies the actual RDP/VNC/SSH traffic",
+        "note": "guacd is not part of this repository and no realm element or fallback provides it; the application is a client of its protocol on port 4822. The web app starts and administration works without it, but no remote-desktop session can connect until GUACD_HOSTNAME/GUACD_PORT reach a guacd the deployer runs elsewhere. The application will talk to this external service.",
+        "class": "other",
+        "disable": [],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": true,
+        "satisfied_by": "vendor"
+      },
+      {
+        "env": {},
+        "need": "Optional authentication extensions (LDAP/AD, Duo, TOTP, RADIUS, CAS/OIDC/SAML SSO, HTTP header, JSON, QuickConnect, HashiCorp Vault) and session recording storage",
+        "note": "Minimal run per the caller: these extension jars are not installed into GUACAMOLE_HOME/extensions and no env prefix is set, so the application never contacts them; each can also be forced off with <PREFIX>ENABLED=false.",
+        "class": "auth",
+        "disable": [
+          {
+            "name": "LDAP_ENABLED",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "DUO_ENABLED",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "TOTP_ENABLED",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "RADIUS_ENABLED",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "CAS_ENABLED",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "OPENID_ENABLED",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "SAML_ENABLED",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "QUICKCONNECT_ENABLED",
+            "when": "run",
+            "value": null
+          }
+        ],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      }
+    ],
+    "services": [
+      {
+        "name": "guacamole",
+        "root": false,
+        "ports": [
+          8080
+        ],
+        "command": "/opt/tomcat/bin/catalina.sh run",
+        "ui_port": 8080,
+        "workdir": ".",
+        "root_reason": ""
+      }
+    ],
+    "setup": {
+      "guides": [
+        "java",
+        "apache-guacamole"
+      ],
+      "runtime": "java21",
+      "state_dirs": [
+        {
+          "path": "/var/lib/app/tomcat",
+          "what": "Tomcat CATALINA_BASE: conf copy, webapps (ROOT.war), logs, temp, work",
+          "owner": ""
+        }
+      ],
+      "static_root": "",
+      "build_runtimes": [],
+      "data_disk_size": 10,
+      "system_packages": [
+        "postgresql-client"
+      ],
+      "install_commands": [
+        "curl --retry 5 --connect-timeout 15 --max-time 600 --retry-max-time 900 -fsSL -o /tmp/maven.tar.gz https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz && curl --retry 5 --connect-timeout 15 --max-time 600 --retry-max-time 900 -fsSL -o /tmp/maven.tar.gz.sha512 https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz.sha512 && echo \"$(cut -d' ' -f1 /tmp/maven.tar.gz.sha512)  /tmp/maven.tar.gz\" | sha512sum -c - && tar -xzf /tmp/maven.tar.gz -C /opt && rm -f /tmp/maven.tar.gz /tmp/maven.tar.gz.sha512",
+        "/opt/apache-maven-3.9.9/bin/mvn -B -ntp -DskipTests -DignoreLicenseErrors=true package",
+        "V=$(curl --retry 5 --connect-timeout 15 --max-time 600 --retry-max-time 900 -fsSL https://archive.apache.org/dist/tomcat/tomcat-9/ | grep -oE 'v9\\.0\\.[0-9]+' | sort -V | tail -n1) && curl --retry 5 --connect-timeout 15 --max-time 600 --retry-max-time 900 -fsSL -o /tmp/tomcat.tar.gz \"https://archive.apache.org/dist/tomcat/tomcat-9/${V}/bin/apache-tomcat-${V}.tar.gz\" && curl --retry 5 --connect-timeout 15 --max-time 600 --retry-max-time 900 -fsSL -o /tmp/tomcat.tar.gz.sha512 \"https://archive.apache.org/dist/tomcat/tomcat-9/${V}/bin/apache-tomcat-${V}.tar.gz.sha512\" && echo \"$(cut -d' ' -f1 /tmp/tomcat.tar.gz.sha512)  /tmp/tomcat.tar.gz\" | sha512sum -c - && mkdir -p /opt/tomcat && tar -xzf /tmp/tomcat.tar.gz -C /opt/tomcat --strip-components=1 && chmod +x /opt/tomcat/bin/*.sh && chmod -R a+rX /opt/tomcat && rm -f /tmp/tomcat.tar.gz /tmp/tomcat.tar.gz.sha512",
+        "mkdir -p /opt/guacamole/lib && curl --retry 5 --connect-timeout 15 --max-time 600 --retry-max-time 900 -fsSL -o /opt/guacamole/lib/postgresql-jdbc.jar https://jdbc.postgresql.org/download/postgresql-42.7.2.jar",
+        "mkdir -p /opt/guacamole/webapp /opt/guacamole/extensions && cp guacamole/target/guacamole-1.6.0.war /opt/guacamole/webapp/guacamole.war && cp extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-postgresql/target/guacamole-auth-jdbc-postgresql-1.6.0.jar /opt/guacamole/extensions/ && cp extensions/guacamole-auth-ban/target/guacamole-auth-ban-1.6.0.jar /opt/guacamole/extensions/ && printf 'enable-environment-properties: true\\n' > /opt/guacamole/guacamole.properties && chmod -R a+rX /opt/guacamole",
+        "rm -rf /opt/exordos-java-cache \"$HOME/.m2\" \"$HOME/.gradle\""
+      ],
+      "migrate_commands": [
+        "mkdir -p /var/lib/app/tomcat/logs /var/lib/app/tomcat/temp /var/lib/app/tomcat/work /var/lib/app/tomcat/webapps && cp -aT /opt/tomcat/conf /var/lib/app/tomcat/conf && cp -a /opt/guacamole/webapp/guacamole.war /var/lib/app/tomcat/webapps/ROOT.war",
+        "if [ \"$(PGPASSWORD=\"$POSTGRESQL_PASSWORD\" psql -h \"$POSTGRESQL_HOSTNAME\" -p \"$POSTGRESQL_PORT\" -U \"$POSTGRESQL_USERNAME\" -d \"$POSTGRESQL_DATABASE\" -v ON_ERROR_STOP=1 -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_name = 'guacamole_user'\")\" = \"0\" ]; then PGPASSWORD=\"$POSTGRESQL_PASSWORD\" psql -h \"$POSTGRESQL_HOSTNAME\" -p \"$POSTGRESQL_PORT\" -U \"$POSTGRESQL_USERNAME\" -d \"$POSTGRESQL_DATABASE\" -v ON_ERROR_STOP=1 -f extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-postgresql/schema/001-create-schema.sql && PGPASSWORD=\"$POSTGRESQL_PASSWORD\" psql -h \"$POSTGRESQL_HOSTNAME\" -p \"$POSTGRESQL_PORT\" -U \"$POSTGRESQL_USERNAME\" -d \"$POSTGRESQL_DATABASE\" -v ON_ERROR_STOP=1 -f extensions/guacamole-auth-jdbc/modules/guacamole-auth-jdbc-postgresql/schema/002-create-admin-user.sql; fi"
+      ]
+    }
+  },
+  "fingerprint": {
+    "files": {
+      ".github/workflows/pr-build.yml": "99b65fc8ab0962a3d0a675cb594d1649d0bf9950b567573c56c317c57db29928",
+      "Dockerfile": "3f3e8e0a5b326a3aee98440843d6444c41dc302ed0450f8e4848917f05f8caf1",
+      "doc/guacamole-example/pom.xml": "8ba0f295ecd8e3d3f2648cd73306f89727a3e1b6ee819e8c4710178a57a85dd0",
+      "doc/guacamole-playback-example/pom.xml": "b621a750fde3d78d4187f9279fd8b851f5fd8e19abd888778850137782a044da",
+      "extensions/guacamole-auth-ban/pom.xml": "0ce12dfa4d716c52e1ace98297228973720fd0438114267cc934df9faaff1f5d",
+      "extensions/guacamole-auth-duo/pom.xml": "9a15562cadc76621d57e35163213901282f2659a0d3afa9f90cfaafb4d0c2ec3",
+      "extensions/guacamole-auth-header/pom.xml": "229ef8a00bcd190d276c1a18c982b5731a9be410d2ecd0617ac53d9fb53f1657",
+      "extensions/guacamole-auth-jdbc/pom.xml": "a526452722fe36f54ce9e90fc04dca77d249c562ae3663bcc0e1f554cca39f67",
+      "extensions/guacamole-auth-json/pom.xml": "da971aa9b0256b813656321125090e447b938d67ec28e78350d26ded8fc92ebc",
+      "extensions/guacamole-auth-ldap/pom.xml": "ade54e8e57d983b5ea22cda66543b0b61abace0e9451dd20e9f329fbe07499c5",
+      "extensions/guacamole-auth-quickconnect/pom.xml": "2e509c9e6a46f751141412579e371c0a3b0e6032c39abec2eba0408d76b749a2",
+      "extensions/guacamole-auth-radius/pom.xml": "fe51e943b7e67f7d4bb108e4032499e60cedd0e5e64019ad924ef6c725e75849",
+      "extensions/guacamole-auth-restrict/pom.xml": "0df51be7a23db32f1d855936f0c22f01a882d0ab1c976e4bf07d462ef9360d7e",
+      "extensions/guacamole-auth-sso/pom.xml": "7b03548df300dfe662399ca489791fdf183239b4176bf653807bd553daa24921",
+      "extensions/guacamole-auth-totp/pom.xml": "b4b9ce726d36f759658c0da83f9567f019ea67111f454132ce5aefc0cb4cd2b4",
+      "extensions/guacamole-display-statistics/pom.xml": "1dbf20f89986a7bb64b8817427bb861213778da7f17abd98b92a7ac2288263a1",
+      "extensions/guacamole-history-recording-storage/pom.xml": "700d2ecdc6dee6f23e690f99b07cf008efcb51582ba0700c5adbdc0afdd61d33",
+      "extensions/guacamole-vault/pom.xml": "2bf51213b5c816a93f2cbbdbdaac0c00ed76681c86e47fc3ced5f4c76c3ff5b9",
+      "extensions/pom.xml": "80ec19a838117b46e7c06910f70233e030a730ea5528c324fa7b178c6ab84aeb",
+      "guacamole-common-js/package-lock.json": "6681d245c8327d1422f9e3a467f920b38d49dd1b34532d17194754a5feca4a87",
+      "guacamole-common-js/package.json": "3a22e546de324bb3f0cf1ebe7cb8fdd3e2d7c019dfd22eb4699c28ae6b8e7cf0",
+      "guacamole-common-js/pom.xml": "2b770b62f767310c37b443503025ea975feabe6e6f59c3ce118378c1d1b9d299",
+      "guacamole-common/pom.xml": "23cf9e1721aeb31b0acc741560c7ea292709542283f47010db072636db818ede",
+      "guacamole-ext/pom.xml": "8d4bf76c73ac36a5f04c2f17fb32e300871350ff413148fe1b240ebe01f01115",
+      "guacamole/pom.xml": "f54fd78bad01ab74d5b35dc535e101c8ec479eb1fbbc46cac238af9338d5549f",
+      "pom.xml": "7119c62e79f2d87f7c2912975e8f70a9045edb0e70e09effb83390d79efe4133"
+    },
+    "settings": [
+      "GUACAMOLE_HOME",
+      "WEBAPP_CONTEXT"
+    ],
+    "settings_classes": []
+  },
+  "source": {
+    "url": "https://github.com/apache/guacamole-client/archive/refs/tags/1.6.0.tar.gz",
+    "ref": ""
+  }
+}
